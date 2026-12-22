@@ -1,0 +1,232 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidModel(model) {
+      return model is string && (model == 'gemini-helium' || model == 'gemini-3.5-flash-lite');
+    }
+
+    function isValidThinking(level) {
+      return level is string && (level == 'minimal' || level == 'medium' || level == 'high');
+    }
+
+    function isValidTheme(theme) {
+      return theme is string && (theme == 'light' || theme == 'dark' || theme == 'system');
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId.size() <= 128 &&
+        data.customInstructions is string &&
+        data.customInstructions.size() <= 2000 &&
+        isValidModel(data.defaultModel) &&
+        isValidThinking(data.defaultThinking) &&
+        data.webSearchDefault is bool &&
+        isValidTheme(data.theme) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, userId) {
+      return data.ownerId is string &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId.size() <= 128 &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        isValidModel(data.model) &&
+        isValidThinking(data.thinkingLevel) &&
+        data.pinned is bool &&
+        data.messageCount is int &&
+        data.messageCount >= 0 &&
+        data.messageCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSourcesList(data) {
+      return !('sources' in data) || (
+        data.sources is list &&
+        data.sources.size() <= 20 &&
+        (data.sources.size() == 0 || (
+          data.sources[0] is map &&
+          data.sources[0].keys().hasAll(['url', 'title']) &&
+          data.sources[0].keys().hasOnly(['url', 'title']) &&
+          data.sources[0].url is string &&
+          data.sources[0].url.size() <= 1024 &&
+          data.sources[0].title is string &&
+          data.sources[0].title.size() <= 240
+        ))
+      );
+    }
+
+    function isValidAttachmentsList(data) {
+      return !('attachments' in data) || (
+        data.attachments is list &&
+        data.attachments.size() <= 4 &&
+        (data.attachments.size() == 0 || (
+          data.attachments[0] is map &&
+          data.attachments[0].keys().hasAll(['name', 'mimeType']) &&
+          data.attachments[0].keys().hasOnly(['name', 'mimeType']) &&
+          data.attachments[0].name is string &&
+          data.attachments[0].name.size() <= 200 &&
+          data.attachments[0].mimeType is string &&
+          data.attachments[0].mimeType.size() <= 64
+        ))
+      );
+    }
+
+    function isValidMessage(data, userId, conversationId) {
+      return data.ownerId is string &&
+        data.ownerId == userId &&
+        data.ownerId == request.auth.uid &&
+        data.ownerId.size() <= 128 &&
+        data.conversationId is string &&
+        data.conversationId == conversationId &&
+        data.conversationId.size() <= 128 &&
+        data.conversationId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.role is string &&
+        (data.role == 'user' || data.role == 'assistant') &&
+        data.content is string &&
+        data.content.size() <= 50000 &&
+        (!('thought' in data) || (data.thought is string && data.thought.size() <= 16000)) &&
+        (!('model' in data) || (data.model is string && data.model.size() <= 64)) &&
+        isValidSourcesList(data) &&
+        isValidAttachmentsList(data) &&
+        data.createdAt is timestamp;
+    }
+
+    function parentConversationOwnedByUser(userId, conversationId) {
+      let parentPath = /databases/$(database)/documents/users/$(userId)/conversations/$(conversationId);
+      return exists(parentPath) && get(parentPath).data.ownerId == request.auth.uid;
+    }
+
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(userId) && settingId == 'preferences';
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        settingId == 'preferences' &&
+        incoming().keys().hasAll(['ownerId', 'customInstructions', 'defaultModel', 'defaultThinking', 'webSearchDefault', 'theme', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'customInstructions', 'defaultModel', 'defaultThinking', 'webSearchDefault', 'theme', 'updatedAt']) &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        settingId == 'preferences' &&
+        isValidUserPreferences(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['customInstructions', 'defaultModel', 'defaultThinking', 'webSearchDefault', 'theme', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId) && settingId == 'preferences';
+    }
+
+    match /users/{userId}/conversations/{conversationId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+      allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(conversationId) &&
+        incoming().keys().hasAll(['ownerId', 'title', 'model', 'thinkingLevel', 'pinned', 'messageCount', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'title', 'model', 'thinkingLevel', 'pinned', 'messageCount', 'createdAt', 'updatedAt']) &&
+        isValidConversation(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidId(conversationId) &&
+        isValidConversation(incoming(), userId) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['model', 'thinkingLevel', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'title', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'model', 'thinkingLevel', 'updatedAt'])
+        );
+
+      allow delete: if isOwner(userId) && isValidId(userId) && isValidId(conversationId) && existing().ownerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          existing().ownerId == request.auth.uid &&
+          parentConversationOwnedByUser(userId, conversationId);
+
+        allow list: if isOwner(userId) &&
+          existing().ownerId == request.auth.uid &&
+          parentConversationOwnedByUser(userId, conversationId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          incoming().keys().hasAll(['ownerId', 'conversationId', 'role', 'content', 'createdAt']) &&
+          incoming().keys().hasOnly(['ownerId', 'conversationId', 'role', 'content', 'thought', 'model', 'sources', 'attachments', 'createdAt']) &&
+          isValidMessage(incoming(), userId, conversationId) &&
+          incoming().createdAt == request.time &&
+          parentConversationOwnedByUser(userId, conversationId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          isValidMessage(incoming(), userId, conversationId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().conversationId == existing().conversationId &&
+          incoming().role == existing().role &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['content', 'thought', 'sources', 'model']) &&
+          parentConversationOwnedByUser(userId, conversationId);
+
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isValidId(messageId) &&
+          existing().ownerId == request.auth.uid &&
+          parentConversationOwnedByUser(userId, conversationId);
+      }
+    }
+  }
+}

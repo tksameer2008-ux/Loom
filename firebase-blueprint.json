@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Private user workspace preferences and custom instructions for Loom chat.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns these preferences."
+        },
+        "customInstructions": {
+          "type": "string",
+          "maxLength": 2000,
+          "description": "Optional system instructions applied across chats."
+        },
+        "defaultModel": {
+          "type": "string",
+          "enum": ["gemini-helium", "gemini-3.5-flash-lite"],
+          "description": "Default chat model identifier."
+        },
+        "defaultThinking": {
+          "type": "string",
+          "enum": ["minimal", "medium", "high"],
+          "description": "Default reasoning depth for thinking-capable models."
+        },
+        "webSearchDefault": {
+          "type": "boolean",
+          "description": "Whether Google Search grounding is enabled by default."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "Preferred UI color theme."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last preference update."
+        }
+      },
+      "required": ["ownerId", "customInstructions", "defaultModel", "defaultThinking", "webSearchDefault", "theme", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A saved chat thread owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the conversation owner."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Concise human-readable conversation title."
+        },
+        "model": {
+          "type": "string",
+          "enum": ["gemini-helium", "gemini-3.5-flash-lite"],
+          "description": "Last selected model for this thread."
+        },
+        "thinkingLevel": {
+          "type": "string",
+          "enum": ["minimal", "medium", "high"],
+          "description": "Last selected reasoning depth for this thread."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the conversation is pinned in the sidebar."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Count of persisted messages in this conversation (0 to 5000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update or message."
+        }
+      },
+      "required": ["ownerId", "title", "model", "thinkingLevel", "pinned", "messageCount", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "A single user or assistant turn stored under a conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user who owns the parent conversation."
+        },
+        "conversationId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the parent conversation."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant"],
+          "description": "Speaker role for the message."
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 50000,
+          "description": "Markdown text content of the message."
+        },
+        "thought": {
+          "type": "string",
+          "maxLength": 16000,
+          "description": "Optional reasoning summary text emitted by the model."
+        },
+        "model": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Optional model identifier used to produce an assistant message."
+        },
+        "sources": {
+          "type": "array",
+          "description": "Optional bounded list (max 20) of grounded web citation links."
+        },
+        "attachments": {
+          "type": "array",
+          "description": "Optional bounded list (max 4) of lightweight image attachment metadata (no base64)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "conversationId", "role", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Owner-isolated workspace preferences document (settingId must equal 'preferences')."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Owner-isolated chat conversations ordered by updatedAt descending."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Ordered message turns belonging to a single owner-verified conversation."
+    }
+  }
+}
